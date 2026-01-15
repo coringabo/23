@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>InvestApp Elite | Cloud</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        /* CSS INTEGRADO - Resolve o bug visual */
+        :root {
+            --bg: #f4f7f9; --card: #ffffff; --text: #2d3436;
+            --primary: #4361ee; --green: #00b894; --red: #d63031; --border: #dfe6e9;
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg: #0f172a; --card: #1e293b; --text: #f1f5f9; --border: #334155;
+            }
+        }
+        * { box-sizing: border-box; font-family: 'Segoe UI', sans-serif; margin: 0; padding: 0; }
+        body { background: var(--bg); color: var(--text); padding-bottom: 100px; transition: 0.3s; }
+        .container { max-width: 500px; margin: 0 auto; padding: 20px; }
+        
+        .card { background: var(--card); padding: 22px; border-radius: 28px; box-shadow: 0 10px 20px rgba(0,0,0,0.05); margin-bottom: 20px; }
+        .gradient-card { background: linear-gradient(135deg, #4361ee, #7209b7); color: white; }
+        
+        .bottom-nav { position: fixed; bottom: 0; left: 0; right: 0; background: var(--card); border-top: 1px solid var(--border); display: flex; justify-content: space-around; padding: 15px 0; z-index: 1000; }
+        .nav-item { display: flex; flex-direction: column; align-items: center; color: #94a3b8; cursor: pointer; font-size: 11px; }
+        .nav-item.active { color: var(--primary); font-weight: bold; }
+        
+        .asset-card { background: var(--card); border-radius: 24px; padding: 20px; margin-bottom: 15px; border: 1px solid var(--border); }
+        .controls { display: flex; align-items: center; justify-content: space-between; margin: 15px 0; }
+        .btn-qty { width: 45px; height: 45px; border-radius: 15px; border: none; font-size: 22px; cursor: pointer; color: white; font-weight: bold; }
+        
+        input, select { width: 100%; padding: 15px; margin: 8px 0; border: 1px solid var(--border); border-radius: 14px; background: var(--bg); color: var(--text); font-size: 16px; }
+        .btn-save { width: 100%; padding: 18px; background: var(--primary); color: white; border: none; border-radius: 18px; font-weight: bold; cursor: pointer; }
+        
+        .page { display: none; }
+        .page.active { display: block; animation: fadeIn 0.3s ease; }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    </style>
+</head>
+<body>
+
+    <nav class="bottom-nav">
+        <div class="nav-item active" onclick="showPage('home')" id="n-home">📊 Home</div>
+        <div class="nav-item" onclick="showPage('carteira')" id="n-carteira">💼 Carteira</div>
+        <div class="nav-item" onclick="showPage('investir')" id="n-investir">➕ Novo</div>
+    </nav>
+
+    <div class="container">
+        <div id="home" class="page active">
+            <div class="card gradient-card">
+                <small>Patrimônio Total</small>
+                <h1 id="home-total">R$ 0,00</h1>
+                <div style="margin-top: 15px; display: flex; justify-content: space-between;">
+                    <div><small>Dividendos</small><h3 id="home-renda">R$ 0,00</h3></div>
+                    <button onclick="syncB3()" style="background:rgba(255,255,255,0.2); border:none; color:white; padding:10px; border-radius:12px; cursor:pointer;">🔄 B3</button>
+                </div>
+            </div>
+            <div class="card">
+                <h3>Divisão por Setor</h3>
+                <canvas id="categoryChart"></canvas>
+            </div>
+        </div>
+
+        <div id="carteira" class="page">
+            <h2 style="margin-bottom: 20px;">Minha Carteira</h2>
+            <div id="lista-ativos"></div>
+        </div>
+
+        <div id="investir" class="page">
+            <div class="card">
+                <h3>Novo Ativo</h3>
+                <input type="text" id="tk" placeholder="Ticker (Ex: MXRF11)">
+                <select id="cat">
+                    <option value="fii">Fundo Imobiliário (FII)</option>
+                    <option value="acao">Ação</option>
+                    <option value="cripto">Cripto</option>
+                </select>
+                <input type="number" id="pr" placeholder="Preço Atual (R$)" step="0.01">
+                <input type="number" id="rd" placeholder="Rendimento (R$)" step="0.01">
+                <input type="number" id="mt" placeholder="Meta de Cotas">
+                <button class="btn-save" onclick="addAtivo()">Salvar na Nuvem</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // CONFIGURAÇÃO DO BANCO - COLOQUE SEUS DADOS AQUI
+        const BIN_ID = "696863fdae596e708fdd580a"; 
+        const API_KEY = "$2a$10$Lc9BRuRGwUzicascE/qgoen14zNCwUXTbXyCgdhCjqSqhDe5KzIWq"; 
+        const URL_DB = `https://api.jsonbin.io/v3/b/${BIN_ID}`;
+
+        let ativos = [];
+        let chartInstance = null;
+
+        // CARREGA DADOS DO BANCO
+        async function carregarDados() {
+            try {
+                const res = await fetch(URL_DB, { headers: { "X-Master-Key": API_KEY } });
+                const data = await res.json();
+                ativos = data.record.ativos || [];
+                render();
+            } catch (e) { console.error("Erro ao carregar"); }
+        }
+
+        // SALVA TUDO NO BANCO
+        async function salvar() {
+            render();
+            try {
+                await fetch(URL_DB, {
+                    method: 'PUT',
+                    headers: { "Content-Type": "application/json", "X-Master-Key": API_KEY },
+                    body: JSON.stringify({ ativos: ativos })
+                });
+            } catch (e) { alert("Erro ao salvar online!"); }
+        }
+
+        async function changeQty(id, delta) {
+            const i = ativos.findIndex(a => String(a.id) === String(id));
+            if (i !== -1) {
+                ativos[i].qtd = Math.max(0, (ativos[i].qtd || 0) + delta);
+                await salvar();
+            }
+        }
+
+        async function addAtivo() {
+            const tk = document.getElementById('tk').value.toUpperCase().trim();
+            if(!tk) return alert("Digite o Ticker!");
+            ativos.push({
+                id: Date.now().toString(),
+                ticker: tk,
+                categoria: document.getElementById('cat').value,
+                qtd: 0,
+                preco: parseFloat(document.getElementById('pr').value) || 0,
+                rend: parseFloat(document.getElementById('rd').value) || 0,
+                meta: parseInt(document.getElementById('mt').value) || 0
+            });
+            await salvar();
+            showPage('carteira');
+        }
+
+        async function syncB3() {
+            if(ativos.length === 0) return;
+            const proxy = "https://corsproxy.io/?"; 
+            const url = `https://brapi.dev/api/quote/${ativos.map(a => a.ticker).join(',')}`;
+            try {
+                const r = await fetch(proxy + encodeURIComponent(url));
+                const d = await r.json();
+                if(d.results) {
+                    d.results.forEach(res => {
+                        let i = ativos.findIndex(a => a.ticker === res.symbol);
+                        if(i !== -1) ativos[i].preco = res.regularMarketPrice;
+                    });
+                    await salvar();
+                    alert("Preços atualizados!");
+                }
+            } catch(e) { alert("Erro na B3."); }
+        }
+
+        function render() {
+            const lista = document.getElementById('lista-ativos');
+            if(!lista) return;
+            lista.innerHTML = '';
+            let tVal = 0, tRen = 0;
+
+            ativos.forEach(a => {
+                const total = a.qtd * a.preco;
+                const renda = a.qtd * a.rend;
+                tVal += total; tRen += renda;
+                const perc = a.meta > 0 ? Math.min((a.qtd / a.meta) * 100, 100) : 0;
+
+                lista.innerHTML += `
+                    <div class="asset-card">
+                        <div style="display:flex; justify-content:space-between">
+                            <b>${a.ticker}</b> <span style="color:var(--green)">+ R$ ${renda.toFixed(2)}</span>
+                        </div>
+                        <div class="controls">
+                            <button class="btn-qty" style="background:var(--red)" onclick="changeQty('${a.id}', -1)">-</button>
+                            <span style="font-size:24px; font-weight:bold">${a.qtd}</span>
+                            <button class="btn-qty" style="background:var(--green)" onclick="changeQty('${a.id}', 1)">+</button>
+                        </div>
+                        <div style="height:8px; background:#eee; border-radius:4px; overflow:hidden">
+                            <div style="width:${perc}%; height:100%; background:var(--primary); transition:0.5s"></div>
+                        </div>
+                    </div>`;
+            });
+            document.getElementById('home-total').innerText = `R$ ${tVal.toFixed(2)}`;
+            document.getElementById('home-renda').innerText = `R$ ${tRen.toFixed(2)}`;
+            renderChart();
+        }
+
+        function showPage(id) {
+            document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+            document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+            document.getElementById(id).classList.add('active');
+            document.getElementById('n-' + id).classList.add('active');
+        }
+
+        function renderChart() {
+            const ctx = document.getElementById('categoryChart');
+            if(!ctx) return;
+            if(chartInstance) chartInstance.destroy();
+            const res = { fii: 0, acao: 0, cripto: 0 };
+            ativos.forEach(a => res[a.categoria] += (a.qtd * a.preco));
+            chartInstance = new Chart(ctx, {
+                type: 'doughnut',
+                data: {
+                    labels: ['FII', 'Ações', 'Cripto'],
+                    datasets: [{ data: Object.values(res), backgroundColor: ['#0984e3', '#6c5ce7', '#f1c40f'], borderWidth: 0 }]
+                },
+                options: { cutout: '75%', plugins: { legend: { position: 'bottom' } } }
+            });
+        }
+
+        carregarDados();
+        // Polling: Atualiza a cada 30 segundos
+        setInterval(carregarDados, 30000);
+    </script>
+</body>
+</html>
